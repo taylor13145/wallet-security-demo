@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>钱包安全科普 Demo —— 私钥泄露，资产被秒转走</title>
+  <!--
+    ============================================================================
+     ⚠️ PUBLIC TEST KEYS ONLY ⚠️  本页面只使用 Hardhat 公开的测试私钥，
+     只连接本地 Hardhat 链（http://127.0.0.1:8545，chainId 31337）。
+     这些私钥全世界都知道，绝对不要用于真实资产 / 主网！
+     本页面只做教学演示，不连接钱包插件，不读取、不收集任何用户输入的私钥。
+    ============================================================================
+  -->
+  <script
+    src="https://cdn.jsdelivr.net/npm/ethers@6.13.4/dist/ethers.umd.min.js"
+    integrity="sha384-6Zl0Pc8zjSz8KvmNeXRvUQgY4ryFb+BwDvKCmLYcBME0joAaru491tQgi9B7zsMM"
+    crossorigin="anonymous"
+  ></script>
+  <script src="./demo-token-artifact.js"></script>
+  <style>
+    :root { --bg:#0f172a; --card:#1e293b; --text:#e2e8f0; --muted:#94a3b8; --accent:#38bdf8; --danger:#f87171; --ok:#4ade80; --warn:#fbbf24; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; background:var(--bg); color:var(--text); }
+    header { padding: 20px 24px; border-bottom: 1px solid #334155; }
+    h1 { margin:0 0 6px; font-size: 22px; }
+    .sub { color: var(--muted); font-size: 14px; }
+    .banner { margin: 16px 24px 0; padding: 12px 16px; border: 2px dashed var(--warn); border-radius: 10px; color: var(--warn); font-size: 14px; line-height: 1.6; }
+    main { padding: 20px 24px 40px; display: grid; gap: 16px; grid-template-columns: 1fr 1fr; }
+    @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+    .card { background: var(--card); border-radius: 12px; padding: 16px 18px; }
+    .card h2 { margin: 0 0 10px; font-size: 17px; }
+    .victim h2 { color: var(--ok); } .attacker h2 { color: var(--danger); }
+    .addr { font-family: ui-monospace, Menlo, monospace; font-size: 12px; color: var(--muted); word-break: break-all; }
+    .bal { font-size: 26px; font-weight: 700; margin-top: 8px; }
+    .bal small { font-size: 13px; color: var(--muted); font-weight: 400; }
+    .bar { height: 10px; background:#334155; border-radius: 6px; overflow:hidden; margin-top: 6px; }
+    .bar > i { display:block; height:100%; background: var(--accent); width: 0; transition: width .6s; }
+    .controls { grid-column: 1 / -1; display:flex; gap: 12px; flex-wrap: wrap; align-items:center; }
+    button { border:0; border-radius: 8px; padding: 10px 18px; font-size: 15px; cursor: pointer; }
+    button.primary { background: var(--accent); color:#082f49; font-weight: 700; }
+    button.danger { background: var(--danger); color:#450a0a; font-weight: 700; }
+    button:disabled { opacity: .45; cursor: not-allowed; }
+    #status { color: var(--muted); font-size: 14px; }
+    .story { grid-column: 1 / -1; }
+    #log { list-style: none; padding: 0; margin: 0; max-height: 360px; overflow:auto; }
+    #log li { padding: 8px 10px; border-left: 3px solid #475569; margin-bottom: 8px; background:#0b1220; border-radius: 6px; font-size: 14px; line-height:1.6; white-space: pre-wrap; }
+    #log li.leak { border-color: var(--warn); }
+    #log li.drain { border-color: var(--danger); }
+    #log li.lesson { border-color: var(--ok); }
+    code { font-family: ui-monospace, Menlo, monospace; color: var(--warn); word-break: break-all; }
+    footer { padding: 16px 24px 30px; color: var(--muted); font-size: 13px; line-height: 1.7; border-top: 1px solid #334155; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>🔐 钱包安全科普 Demo：私钥一旦泄露，资产会被“秒转走”</h1>
+    <div class="sub">深圳市链向科技 · 仅教学演示 · 仅本地 Hardhat 链 · 未经审计</div>
+  </header>
+
+  <div class="banner">
+    ⚠️ <b>PUBLIC TEST KEYS ONLY</b>：本页面使用的是 Hardhat 官方公开的测试私钥（Account #0 = 受害者，Account #1 = 攻击者），
+    全世界都知道。<b>只能在本地 Hardhat 链上演示，绝对不要用于真实资产或主网！</b>
+    页面不会连接 MetaMask，也不会要求你输入任何私钥。
+  </div>
+
+  <main>
+    <section class="card victim">
+      <h2>👤 受害者（Hardhat Account #0）</h2>
+      <div class="addr" id="victimAddr">-</div>
+      <div class="bal"><span id="victimEth">-</span> <small>ETH</small></div>
+      <div class="bar"><i id="victimEthBar"></i></div>
+      <div class="bal"><span id="victimTok">-</span> <small>DEMO</small></div>
+      <div class="bar"><i id="victimTokBar"></i></div>
+    </section>
+
+    <section class="card attacker">
+      <h2>🦹 攻击者（Hardhat Account #1）</h2>
+      <div class="addr" id="attackerAddr">-</div>
+      <div class="bal"><span id="attackerEth">-</span> <small>ETH</small></div>
+      <div class="bal"><span id="attackerTok">-</span> <small>DEMO</small></div>
+    </section>
+
+    <section class="controls">
+      <button class="primary" id="btnConnect">① 连接本地链并准备资产</button>
+      <button class="danger" id="btnLeak" disabled>② 模拟私钥泄露并被转走</button>
+      <span id="status">尚未连接</span>
+    </section>
+
+    <section class="card story">
+      <h2>📖 故事经过</h2>
+      <ul id="log"></ul>
+    </section>
+  </main>
+
+  <footer>
+    <b>免责声明：</b>本 Demo 仅用于教学演示，只在本地 Hardhat 测试链运行，使用 Hardhat 公开测试私钥；代码未经审计；
+    禁止用于真实资产或任何恶意用途。链上交易不可撤销，请妥善保管私钥与助记词，不要把 .env 提交到代码仓库。
+  </footer>
+
+  <script>
+    // ===== 公开测试私钥（Hardhat 默认账户，仅本地演示）=====
+    const PUBLIC_TEST_KEYS = {
+      victim: "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80", // Account #0
+      attacker: "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d", // Account #1
+      faucet: "0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a", // Account #2，只用来部署和准备演示资产
+    };
+    const RPC_URL = "http://127.0.0.1:8545";
+    const LOCAL_CHAIN_ID = 31337n;
+
+    const $ = (id) => document.getElementById(id);
+    const log = (text, cls = "") => {
+      const li = document.createElement("li");
+      li.className = cls;
+      li.textContent = text;
+      $("log").appendChild(li);
+      li.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    };
+    const setStatus = (t) => ($("status").textContent = t);
+    const fmtEth = (v) => Number(ethers.formatEther(v)).toFixed(4);
+    const fmtTok = (v) => Number(ethers.formatUnits(v, 18)).toFixed(2);
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+    let provider, victim, attacker, faucet, token;
+    let initialVictimEth = 0n, initialVictimTok = 0n;
+
+    async function refresh() {
+      const [vE, vT, aE, aT] = await Promise.all([
+        provider.getBalance(victim.address),
+        token.balanceOf(victim.address),
+        provider.getBalance(attacker.address),
+        token.balanceOf(attacker.address),
+      ]);
+      $("victimEth").textContent = fmtEth(vE);
+      $("victimTok").textContent = fmtTok(vT);
+      $("attackerEth").textContent = fmtEth(aE);
+      $("attackerTok").textContent = fmtTok(aT);
+      const pe = initialVictimEth > 0n ? Number((vE * 10000n) / initialVictimEth) / 100 : 0;
+      const pt = initialVictimTok > 0n ? Number((vT * 10000n) / initialVictimTok) / 100 : 0;
+      $("victimEthBar").style.width = pe + "%";
+      $("victimTokBar").style.width = pt + "%";
+      return { vE, vT, aE, aT };
+    }
+
+    $("btnConnect").onclick = async () => {
+      $("btnConnect").disabled = true;
+      try {
+        setStatus("正在连接本地链…");
+        provider = new ethers.JsonRpcProvider(RPC_URL, undefined, { staticNetwork: true });
+        const { chainId } = await provider.getNetwork();
+        // 安全护栏：只允许本地链 31337
+        if (chainId !== LOCAL_CHAIN_ID) {
+          throw new Error("连接的不是本地 Hardhat 链（chainId=" + chainId + "），已停止。");
+        }
+        victim = new ethers.Wallet(PUBLIC_TEST_KEYS.victim, provider);
+        attacker = new ethers.Wallet(PUBLIC_TEST_KEYS.attacker, provider);
+        faucet = new ethers.Wallet(PUBLIC_TEST_KEYS.faucet, provider);
+        $("victimAddr").textContent = victim.address;
+        $("attackerAddr").textContent = attacker.address;
+
+        setStatus("正在部署演示代币并准备资产…");
+        const factory = new ethers.ContractFactory(DEMO_TOKEN_ARTIFACT.abi, DEMO_TOKEN_ARTIFACT.bytecode, faucet);
+        token = await factory.deploy();
+        await token.waitForDeployment();
+
+        // 如果受害者 ETH 不足 1（例如上一轮演示已被转走），由水龙头补足到 5 ETH，方便重复演示
+        const vBal = await provider.getBalance(victim.address);
+        if (vBal < ethers.parseEther("1")) {
+          await (await faucet.sendTransaction({ to: victim.address, value: ethers.parseEther("5") - vBal })).wait();
+        }
+        await (await token.connect(faucet).mint(victim.address, ethers.parseUnits("5000", 18))).wait();
+
+        const b = await refresh();
+        initialVictimEth = b.vE;
+        initialVictimTok = b.vT;
+        await refresh();
+
+        log("第 1 步：已连接本地 Hardhat 链（chainId " + chainId + "），部署演示代币 DemoToken：" + (await token.getAddress()));
+        log("第 2 步：受害者持有 " + fmtEth(b.vE) + " ETH 和 " + fmtTok(b.vT) + " DEMO（都是本地测试资产，没有价值）。");
+        log("第 3 步：泄露前 —— 受害者 " + fmtEth(b.vE) + " ETH / " + fmtTok(b.vT) + " DEMO；攻击者 " + fmtTok(b.aT) + " DEMO。");
+        setStatus("已就绪，点击“模拟私钥泄露并被转走”");
+        $("btnLeak").disabled = false;
+        $("btnConnect").textContent = "↺ 重新准备资产";
+      } catch (e) {
+        console.error(e);
+        setStatus("连接失败：请先在项目目录运行 npm run node 启动本地链");
+        log("❌ " + (e.shortMessage || e.message || e));
+      } finally {
+        $("btnConnect").disabled = false;
+      }
+    };
+
+    $("btnLeak").onclick = async () => {
+      $("btnLeak").disabled = true;
+      $("btnConnect").disabled = true;
+      try {
+        setStatus("模拟私钥泄露中…");
+        log("第 4 步：小向调试 DApp 时把私钥写进了 .env，提交代码时忘了忽略 .env，文件被推送到公开的 GitHub 仓库。\n泄露的私钥（Hardhat 公开测试私钥，仅演示）：" + PUBLIC_TEST_KEYS.victim, "leak");
+        await sleep(900);
+
+        // 攻击者用泄露的私钥恢复出“受害者”的钱包：谁有私钥，谁就能签名
+        const stolen = new ethers.Wallet(PUBLIC_TEST_KEYS.victim, provider);
+        log("第 5 步：攻击者用这把私钥恢复出钱包 " + stolen.address + "，这正是受害者的地址。区块链只认签名，不认人。", "drain");
+        await sleep(900);
+
+        const tokBal = await token.balanceOf(victim.address);
+        const rcTok = await (await token.connect(stolen).transfer(attacker.address, tokBal)).wait();
+        log("① 全部 " + fmtTok(tokBal) + " DEMO 被转到攻击者地址。交易：" + rcTok.hash, "drain");
+        await refresh();
+        await sleep(700);
+
+        const bal = await provider.getBalance(victim.address);
+        const fee = await provider.getFeeData();
+        const gasPrice = fee.gasPrice ?? ethers.parseUnits("1", "gwei");
+        const gasCost = 21000n * gasPrice;
+        const rcEth = await (await stolen.sendTransaction({ to: attacker.address, value: bal - gasCost, gasLimit: 21000n, gasPrice })).wait();
+        log("② 几乎全部 ETH（" + fmtEth(bal - gasCost) + "）被转到攻击者地址，只留下支付 gas 的零头。交易：" + rcEth.hash, "drain");
+        const b = await refresh();
+        await sleep(500);
+
+        log("第 6 步：泄露后 —— 受害者只剩 " + fmtEth(b.vE) + " ETH / " + fmtTok(b.vT) + " DEMO；攻击者拿到了 " + fmtTok(b.aT) + " DEMO。链上交易不可撤销。", "drain");
+        log("第 7 步：安全建议\n• 永远不要把 .env、私钥、助记词提交到 Git / GitHub\n• 永远不要把私钥或助记词告诉任何人，不截图、不存网盘、不发给“客服”\n• 大额资产使用硬件钱包，日常交互用单独的小额钱包\n• 开发测试只用专门的测试账户\n• 定期撤销不再需要的代币授权（approve），警惕陌生链接\n• 怀疑泄露时立刻把剩余资产转到全新钱包", "lesson");
+        setStatus("演示结束。可点击“重新准备资产”再演示一次。");
+      } catch (e) {
+        console.error(e);
+        log("❌ " + (e.shortMessage || e.message || e));
+        setStatus("出错了，请查看日志");
+      } finally {
+        $("btnConnect").disabled = false;
+      }
+    };
+  </script>
+</body>
+</html>

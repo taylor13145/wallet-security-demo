@@ -1,0 +1,21 @@
+{
+  "name": "wallet-security-demo",
+  "version": "1.0.0",
+  "description": "钱包安全科普 Demo：在本地 Hardhat 链上演示私钥泄露后资产被秒转走（仅教学用途）",
+  "scripts": {
+    "compile": "hardhat compile",
+    "demo": "hardhat run scripts/demo.js",
+    "node": "hardhat node --hostname 127.0.0.1",
+    "export:frontend": "hardhat compile && node scripts/export-frontend.js",
+    "frontend": "npx --yes serve frontend -p 3000",
+    "test": "hardhat test"
+  },
+  "keywords": ["wallet", "security", "education", "hardhat", "ethers"],
+  "author": "深圳市链向科技 (taylor13145)",
+  "license": "MIT",
+  "type": "commonjs",
+  "devDependencies": {
+    "@nomicfoundation/hardhat-toolbox": "^6.1.2",
+    "hardhat": "^2.30.0"
+  }
+}
